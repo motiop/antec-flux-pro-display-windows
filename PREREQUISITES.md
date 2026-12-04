@@ -111,7 +111,7 @@ Some vendor tools (CPUID, AIDA64, OpenHardwareMonitor) load their own kernel dri
 |---|---|---|
 | Display blank | Tool not running OR device disconnected | `schtasks /run /tn AntecDisplay` |
 | Display shows EE/EE | Tool running but sensors return null | Restart-Service PawnIO; restart task |
-| Display shows GPU but CPU says 0 | PawnIO not running | `Start-Service PawnIO` |
+| GPU works but CPU is N/A and raw Core (Tctl/Tdie) is 0 | Driver access or CPU sensor support | Check `Get-Service PawnIO` and retry from an administrator PowerShell console |
 | Display works briefly then freezes | iUnity is running in background | Uninstall iUnity |
 | `verify.ps1` fails on "task exists" | You're not running as admin | Re-run as administrator |
 

@@ -12,7 +12,8 @@
 param(
     [int]$PollSeconds = 1,
     [string]$LhmPath = "$PSScriptRoot\lhm",
-    [string]$LogPath = "$env:LOCALAPPDATA\AntecDisplay\antec_display.log"
+    [string]$LogPath = "$env:LOCALAPPDATA\AntecDisplay\antec_display.log",
+    [switch]$ShowSensors
 )
 
 # === Logging ===
@@ -24,6 +25,7 @@ function Write-Log($msg, $level = "INFO") {
         }
         $ts = Get-Date -Format "yyyy-MM-dd HH:mm:ss.fff"
         $line = "$ts | $level | $msg"
+        if ($ShowSensors) { Write-Host $line }
         Add-Content -Path $LogPath -Value $line -Encoding UTF8
     } catch {}
 }
@@ -33,7 +35,7 @@ try { Remove-Item $LogPath -Force -ErrorAction SilentlyContinue } catch {}
 
 Write-Log "==================================================="
 Write-Log "Antec Display Driver - Starting"
-Write-Log "PID: $PID | LhmPath: $LhmPath | PollSeconds: $PollSeconds"
+Write-Log "PID: $PID | LhmPath: $LhmPath | PollSeconds: $PollSeconds | ShowSensors: $ShowSensors"
 Write-Log "Working dir: $(Get-Location)"
 Write-Log "PowerShell: $($PSVersionTable.PSVersion)"
 Write-Log "User: $([System.Security.Principal.WindowsIdentity]::GetCurrent().Name)"
@@ -103,9 +105,15 @@ function Encode-Temp {
         return @([byte]0xEE, [byte]0xEE, [byte]0xEE)
     }
     $t = [Math]::Min(99.9, [Math]::Max(0, [float]$temp))
-    $tens = [int]($t / 10) % 10
-    $ones = [int]$t % 10
-    $tenths = [int]($t * 10) % 10
+    if ([float]::IsNaN($t) -or [float]::IsInfinity([float]$temp)) {
+        return @([byte]0xEE, [byte]0xEE, [byte]0xEE)
+    }
+    # Round once to the display's precision, then split integer digits.
+    # PowerShell's [int] cast rounds each digit independently.
+    $scaled = [int][Math]::Round($t * 10, 0, [MidpointRounding]::AwayFromZero)
+    $tens = [int][Math]::Floor($scaled / 100)
+    $ones = [int][Math]::Floor($scaled / 10) % 10
+    $tenths = $scaled % 10
     return @([byte]$tens, [byte]$ones, [byte]$tenths)
 }
 
@@ -124,37 +132,61 @@ function Build-Payload {
 
 # === Sensor reading ===
 function Read-CpuTemp {
+    $rawCandidate = $null
     foreach ($hw in $computer.Hardware) {
         if ($hw.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::Cpu) {
             $hw.Update()
-            foreach ($s in $hw.Sensors) {
-                if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
-                    $s.Name -eq "CPU Package" -and $null -ne $s.Value) {
-                    return [float]$s.Value
-                }
-            }
-            # Fallback: use Core Max if CPU Package not available
-            foreach ($s in $hw.Sensors) {
-                if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
-                    $s.Name -eq "Core Max" -and $null -ne $s.Value) {
-                    return [float]$s.Value
+            # Ryzen's control/die reading is the useful package temperature;
+            # Intel retains CPU Package and Core Max fallbacks.
+            foreach ($name in @("Core (Tctl/Tdie)", "Core (Tdie)", "CPU Package", "Core Max")) {
+                foreach ($s in $hw.Sensors) {
+                    if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
+                        $s.Name -eq $name -and $null -ne $s.Value) {
+                        if ($null -eq $rawCandidate) {
+                            $rawCandidate = "$($hw.Name) / $($s.Name): $($s.Value) C"
+                        }
+                        if ([float]$s.Value -le 0 -or [float]$s.Value -gt 125) {
+                            continue
+                        }
+                        if ($script:cpuSensorName -ne $s.Name -or $script:cpuHardwareName -ne $hw.Name) {
+                            $script:cpuHardwareName = $hw.Name
+                            $script:cpuSensorName = $s.Name
+                            Write-Log "Using CPU temperature sensor: $($hw.Name) / $($s.Name) ($($s.Identifier))"
+                        }
+                        return [float]$s.Value
+                    }
                 }
             }
         }
+    }
+    if ($ShowSensors -and $rawCandidate) {
+        Write-Host "CPU sensor raw $rawCandidate (unavailable for display)"
     }
     return $null
 }
 
 function Read-GpuTemp {
-    foreach ($hw in $computer.Hardware) {
-        if ($hw.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::GpuNvidia -or
-            $hw.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::GpuAmd) {
-            $hw.Update()
-            foreach ($s in $hw.Sensors) {
-                if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
-                    $s.Name -eq "GPU Core" -and $null -ne $s.Value) {
-                    return [float]$s.Value
+    # If an NVIDIA card is present, never silently show an AMD iGPU instead.
+    $nvidia = @($computer.Hardware | Where-Object {
+        $_.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::GpuNvidia
+    })
+    $candidates = if ($nvidia.Count -gt 0) { $nvidia } else {
+        @($computer.Hardware | Where-Object {
+            $_.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::GpuAmd
+        })
+    }
+    foreach ($hw in $candidates) {
+        $hw.Update()
+        foreach ($s in $hw.Sensors) {
+            if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
+                $s.Name -eq "GPU Core" -and $null -ne $s.Value -and
+                [float]$s.Value -gt 0 -and [float]$s.Value -le 125) {
+                if ($script:gpuHardwareName -ne $hw.Name -or $script:gpuSensorName -ne $s.Name) {
+                    $script:gpuHardwareName = $hw.Name
+                    $script:gpuSensorName = $s.Name
+                    Write-Log "Using GPU temperature: $($hw.Name) / $($s.Name)"
                 }
+                return [float]$s.Value
             }
         }
     }
@@ -189,7 +221,6 @@ while ($true) {
 
         $cpu = Read-CpuTemp
         $gpu = Read-GpuTemp
-
         $payload = Build-Payload $cpu $gpu
 
         # HID Output Report - byte 0 is Report ID
@@ -199,6 +230,15 @@ while ($true) {
 
         $stream.Write($buffer, 0, $buffer.Length)
         $consecutiveErrors = 0
+        if ($ShowSensors) {
+            $cpuText = if ($null -ne $cpu) {
+                "CPU $($script:cpuHardwareName) / $($script:cpuSensorName): $cpu C"
+            } else { "CPU: N/A" }
+            $gpuText = if ($null -ne $gpu) {
+                "GPU $($script:gpuHardwareName) / $($script:gpuSensorName): $gpu C"
+            } else { "GPU: N/A" }
+            Write-Host "$cpuText | $gpuText"
+        }
 
         # Log once per minute (avoid log spam)
         $now = Get-Date
