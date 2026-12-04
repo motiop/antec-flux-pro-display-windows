@@ -4,7 +4,7 @@ Open-source replacement for **Antec iUnity** that drives the side-panel
 display ("Vortex View Screen") on Antec Flux Pro and Vortex View 360 cases.
 
 > Tired of iUnity freezing every few hours? **You're not alone.** This tool
-> replaces it with ~250 lines of PowerShell. No background bloat,
+> replaces it with a small PowerShell script. No background bloat,
 > no random "Connection Error" popups, no unexplained freezes.
 
 ![Display showing CPU and GPU temperatures](images/display.png)
@@ -41,7 +41,8 @@ This tool is a clean replacement that does **only** what's needed:
 - Any case using the Vortex View Screen with USB device VID `0x2022` PID `0x0522`
 - Antec Vortex 360 AIO with the same display
 - Most Intel CPUs supported by LibreHardwareMonitor + PawnIO
-- AMD CPUs (untested, but PawnIO supports AMD MSRs)
+- AMD Ryzen CPUs supported by LibreHardwareMonitor + PawnIO. Ryzen 7 9800X3D
+  users have reported the "Core (Tctl/Tdie)" sensor works correctly
 - NVIDIA GPUs (uses NVML); should work for AMD via LibreHardwareMonitor too
 
 If you have different hardware and it works (or doesn't), please open an issue
@@ -80,6 +81,38 @@ temperatures, updating every second.
 
 ---
 
+## Interactive validation before installation
+
+If PawnIO is already installed and running, you can test the display directly
+from the extracted folder in an administrator PowerShell console without
+running `install.ps1` or creating a scheduled task:
+
+```powershell
+cd C:\Tools\antec-display
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\antec-display.ps1 -ShowSensors
+```
+
+The console prints the selected CPU and GPU hardware and sensor names, with
+their unrounded LibreHardwareMonitor readings on every poll. For example:
+
+```text
+CPU AMD Ryzen 7 9800X3D / Core (Tctl/Tdie): 56.9 C | GPU NVIDIA GeForce RTX 3090 / GPU Core: 46 C
+```
+
+Compare those sensor names and readings with HWiNFO or another monitor while
+watching the display. The display shows one decimal place, so its value may
+round the raw console reading. Press `Ctrl+C` to stop the interactive run.
+If a scheduled `AntecDisplay` task or iUnity is running, stop it first so only
+one program writes to the USB display. CPU readings need an already installed
+and running PawnIO service; this command does not install it.
+If the console shows `Core (Tctl/Tdie): 0 C (unavailable for display)`
+and `CPU: N/A`, check `Get-Service PawnIO` and confirm that PowerShell is
+running as administrator. The script leaves zero off the display because it
+is not a valid CPU temperature. If the driver is running and an elevated run
+still returns zero, capture the log and CPU sensor output for diagnosis.
+
+---
+
 ## How it works
 
 The Antec Vortex View Screen is a USB HID device that accepts a 12-byte packet:
@@ -96,6 +129,13 @@ We send one of these every second. That's it.
 CPU temperature comes from [LibreHardwareMonitorLib](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor)
 (uses [PawnIO](https://github.com/namazso/PawnIO) under the hood for kernel access).
 GPU temperature comes from the same library (uses NVML for NVIDIA).
+For Ryzen, the script prefers "Core (Tctl/Tdie)", then "Core (Tdie)".
+Intel continues to use "CPU Package", with "Core Max" as a fallback.
+When both an NVIDIA GPU and an AMD integrated GPU appear, the NVIDIA GPU is
+selected. Temperatures are rounded once to tenths before encoding the display
+digits, avoiding the incorrect values described in
+[issue #2](https://github.com/motiop/antec-flux-pro-display-windows/issues/2).
+The chosen CPU sensor and GPU are recorded in the log.
 
 The protocol was reverse-engineered by [@nishtahir](https://github.com/nishtahir/antec-flux-pro-display)
 for Linux. This project is the Windows counterpart.
@@ -109,13 +149,17 @@ The script accepts parameters:
 ```powershell
 .\antec-display.ps1 `
     -PollSeconds 1 `                              # How often to send updates
-    -LhmPath "$PSScriptRoot\lhm" `                # Path to LibreHardwareMonitor DLLs
-    -LogPath "$env:LOCALAPPDATA\AntecDisplay\antec_display.log"
+    -LhmPath ".\lhm" `                           # Path to LibreHardwareMonitor DLLs
+    -LogPath ".\antec_display.log" `             # Optional log file override
+    -ShowSensors                                  # Print raw sensor readings
 ```
 
+By default, DLLs come from the script's own folder and logs go under
+`$env:LOCALAPPDATA\AntecDisplay`.
+
 To change the poll interval permanently, edit the scheduled task arguments
-(`Task Scheduler > AntecDisplay > Properties > Actions`) or just edit the
-default in `antec-display.ps1` and re-run `install.ps1`.
+(`Task Scheduler > AntecDisplay > Properties > Actions`) or edit the default
+in `antec-display.ps1` and re-run `install.ps1`.
 
 ---
 
