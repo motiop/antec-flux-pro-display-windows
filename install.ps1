@@ -26,6 +26,9 @@ function Write-Step($msg, $color = "Cyan") {
 # === Pre-flight checks ===
 Write-Step "0. Pre-flight checks"
 
+# Remove Zone.Identifier from downloaded ZIP files so DLLs load cleanly under SYSTEM
+Get-ChildItem -Path $InstallDir -Recurse | Unblock-File -ErrorAction SilentlyContinue
+
 $requiredFiles = @(
     "$InstallDir\antec-display.ps1",
     "$InstallDir\lhm\LibreHardwareMonitorLib.dll",
