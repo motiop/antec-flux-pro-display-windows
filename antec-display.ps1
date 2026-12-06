@@ -127,17 +127,14 @@ function Read-CpuTemp {
     foreach ($hw in $computer.Hardware) {
         if ($hw.HardwareType -eq [LibreHardwareMonitor.Hardware.HardwareType]::Cpu) {
             $hw.Update()
-            foreach ($s in $hw.Sensors) {
-                if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
-                    $s.Name -eq "CPU Package" -and $null -ne $s.Value) {
-                    return [float]$s.Value
-                }
-            }
-            # Fallback: use Core Max if CPU Package not available
-            foreach ($s in $hw.Sensors) {
-                if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
-                    $s.Name -eq "Core Max" -and $null -ne $s.Value) {
-                    return [float]$s.Value
+            # Intel ("CPU Package") & AMD Ryzen ("Core (Tctl/Tdie)" / "Package")
+            $preferredNames = @("CPU Package", "Core (Tctl/Tdie)", "Package", "Core Max")
+            foreach ($targetName in $preferredNames) {
+                foreach ($s in $hw.Sensors) {
+                    if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
+                        $s.Name -eq $targetName -and $null -ne $s.Value) {
+                        return [float]$s.Value
+                    }
                 }
             }
         }

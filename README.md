@@ -35,14 +35,15 @@ This tool is a clean replacement that does **only** what's needed:
 - Antec Flux Pro (Vortex View Screen)
 - Intel Core Ultra 9 285K (Arrow Lake) on ASUS ProArt Z890-CREATOR WIFI
 - NVIDIA RTX 5070
+- AMD Ryzen 9 7900X3D on ASUS ROG CROSSHAIR X670E HERO
+- AMD Radeon RX 7900 XTX
 - Windows 11 Pro
 
 **Should work on:**
 - Any case using the Vortex View Screen with USB device VID `0x2022` PID `0x0522`
 - Antec Vortex 360 AIO with the same display
-- Most Intel CPUs supported by LibreHardwareMonitor + PawnIO
-- AMD CPUs (untested, but PawnIO supports AMD MSRs)
-- NVIDIA GPUs (uses NVML); should work for AMD via LibreHardwareMonitor too
+- Most Intel and AMD Ryzen CPUs supported by LibreHardwareMonitor + PawnIO
+- NVIDIA and AMD GPUs supported by LibreHardwareMonitor
 
 If you have different hardware and it works (or doesn't), please open an issue
 or pull request to update this list.
