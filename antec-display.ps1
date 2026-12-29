@@ -103,9 +103,10 @@ function Encode-Temp {
         return @([byte]0xEE, [byte]0xEE, [byte]0xEE)
     }
     $t = [Math]::Min(99.9, [Math]::Max(0, [float]$temp))
-    $tens = [int]($t / 10) % 10
-    $ones = [int]$t % 10
-    $tenths = [int]($t * 10) % 10
+    $scaled = [int][Math]::Round($t * 10)
+    $tens   = [int][Math]::Floor($scaled / 100) % 10
+    $ones   = [int][Math]::Floor($scaled / 10) % 10
+    $tenths = $scaled % 10
     return @([byte]$tens, [byte]$ones, [byte]$tenths)
 }
 
@@ -129,7 +130,7 @@ function Read-CpuTemp {
             $hw.Update()
             foreach ($s in $hw.Sensors) {
                 if ($s.SensorType -eq [LibreHardwareMonitor.Hardware.SensorType]::Temperature -and
-                    $s.Name -eq "CPU Package" -and $null -ne $s.Value) {
+                    ($s.Name -eq "Core (Tctl/Tdie)" -or $s.Name -eq "CPU Package") -and $null -ne $s.Value) {
                     return [float]$s.Value
                 }
             }
@@ -229,3 +230,4 @@ while ($true) {
 try { if ($stream) { $stream.Dispose() } } catch {}
 try { $computer.Close() } catch {}
 Write-Log "Exiting"
+
